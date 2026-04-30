@@ -1,0 +1,51 @@
+# ── Secrets ───────────────────────────────────────────────────────────────
+.env
+.env.local
+*.pem
+*.key
+aws-credentials*
+
+# ── Local artifacts (~40 GB of S3 data) ──────────────────────────────────
+artifacts/
+*.index
+*.npy
+*.db
+*.npz
+
+# ── Python ───────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+.ipynb_checkpoints/
+
+# ── Evaluation / scratch output ──────────────────────────────────────────
+# Keep the two curated result files that are committed explicitly; ignore
+# everything else written to results/.
+results/*
+!results/baseline_comparison.json
+!results/fair_sweep.json
+
+# ── Editor / OS junk ─────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── Logs ─────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── EC2 job scratch ──────────────────────────────────────────────────────
+nohup.out
+*.pid

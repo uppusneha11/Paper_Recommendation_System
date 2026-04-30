@@ -1,0 +1,93 @@
+{
+  "queries": 100,
+  "k": 10,
+  "pool": 1000,
+  "seed": 42,
+  "protocol": "fair",
+  "weights": {
+    "BERT-only": [
+      1.0,
+      0.0,
+      0.0
+    ],
+    "Node2Vec-only": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "Keyword-only": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "Hybrid 0.6/0.3/0.1": [
+      0.6,
+      0.3,
+      0.1
+    ],
+    "Hybrid 0.4/0.4/0.2": [
+      0.4,
+      0.4,
+      0.2
+    ],
+    "Hybrid 0.5/0.4/0.1": [
+      0.5,
+      0.4,
+      0.1
+    ],
+    "Hybrid 0.3/0.6/0.1": [
+      0.3,
+      0.6,
+      0.1
+    ],
+    "Hybrid 0.2/0.7/0.1": [
+      0.2,
+      0.7,
+      0.1
+    ]
+  },
+  "ground_truth": "1-hop citation neighbourhood (in + out edges)",
+  "results": {
+    "BERT-only": {
+      "Precision@10": 0.005,
+      "Recall@10": 0.0012,
+      "NDCG@10": 0.0036
+    },
+    "Node2Vec-only": {
+      "Precision@10": 0.045,
+      "Recall@10": 0.0124,
+      "NDCG@10": 0.0516
+    },
+    "Keyword-only": {
+      "Precision@10": 0.113,
+      "Recall@10": 0.0362,
+      "NDCG@10": 0.1345
+    },
+    "Hybrid 0.6/0.3/0.1": {
+      "Precision@10": 0.013,
+      "Recall@10": 0.004,
+      "NDCG@10": 0.0143
+    },
+    "Hybrid 0.4/0.4/0.2": {
+      "Precision@10": 0.019,
+      "Recall@10": 0.0059,
+      "NDCG@10": 0.0214
+    },
+    "Hybrid 0.5/0.4/0.1": {
+      "Precision@10": 0.013,
+      "Recall@10": 0.004,
+      "NDCG@10": 0.0156
+    },
+    "Hybrid 0.3/0.6/0.1": {
+      "Precision@10": 0.024,
+      "Recall@10": 0.0075,
+      "NDCG@10": 0.0233
+    },
+    "Hybrid 0.2/0.7/0.1": {
+      "Precision@10": 0.022,
+      "Recall@10": 0.0062,
+      "NDCG@10": 0.0232
+    }
+  },
+  "best": "Keyword-only"
+}

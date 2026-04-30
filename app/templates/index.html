@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paper Recommender</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+        integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+        crossorigin="anonymous">
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+        rel="stylesheet">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&display=swap"
+        rel="stylesheet">
+
+  <link href="/static/css/style.css" rel="stylesheet">
+</head>
+<body>
+
+  <nav class="navbar navbar-expand-lg sticky-top app-navbar">
+    <div class="container">
+      <a class="navbar-brand d-flex align-items-center" href="/">
+        <i class="bi bi-journals me-2"></i>
+        <span class="brand-title">Paper Recommender</span>
+      </a>
+      <span class="navbar-text small text-muted d-none d-md-inline">
+        BERT &middot; Node2Vec &middot; Gemini
+      </span>
+    </div>
+  </nav>
+
+  <main class="container py-5">
+
+    <!-- Hero / search -->
+    <section class="hero mb-4">
+      <h1 class="hero-title">Find research papers that <em>actually</em> match your topic.</h1>
+      <p class="hero-subtitle">
+        Hybrid semantic + citation-graph search over 23.4&nbsp;million papers.
+      </p>
+
+      <form id="search-form" class="search-panel mt-4" autocomplete="off">
+        <div class="mode-toggle mb-3" role="tablist" aria-label="Mode">
+          <input type="radio" class="btn-check" name="mode" id="mode-research" value="research" checked>
+          <label class="btn btn-mode" for="mode-research">
+            <i class="bi bi-search me-1"></i> Research mode
+          </label>
+
+          <input type="radio" class="btn-check" name="mode" id="mode-learning" value="learning">
+          <label class="btn btn-mode" for="mode-learning">
+            <i class="bi bi-mortarboard-fill me-1"></i> Learning mode
+          </label>
+        </div>
+
+        <div class="input-group input-group-lg">
+          <span class="input-group-text bg-white border-end-0">
+            <i class="bi bi-search"></i>
+          </span>
+          <input
+            type="text"
+            class="form-control border-start-0"
+            id="topic-input"
+            placeholder="e.g. attention mechanism in transformers"
+            required
+            maxlength="500"
+          >
+          <button type="submit" class="btn btn-primary px-4" id="submit-btn">
+            Search
+          </button>
+        </div>
+
+        <div id="research-controls" class="mt-3 d-flex align-items-center">
+          <label for="n-slider" class="form-label me-3 mb-0 small text-muted">
+            Number of papers: <strong id="n-value">10</strong>
+          </label>
+          <input type="range" class="form-range flex-grow-1" id="n-slider"
+                 min="5" max="50" step="1" value="10">
+        </div>
+
+        <p id="learning-hint" class="hero-hint mt-3 mb-0 d-none small text-muted">
+          Learning mode retrieves the top 50 papers and asks Gemini to split
+          them into <em>basic</em>, <em>intermediate</em>, and <em>advanced</em> levels.
+        </p>
+      </form>
+    </section>
+
+    <!-- Status / errors -->
+    <div id="status-box" class="d-none">
+      <div class="d-flex align-items-center text-muted">
+        <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
+        <span id="status-text">Searching...</span>
+      </div>
+    </div>
+    <div id="error-box" class="alert alert-danger d-none" role="alert"></div>
+
+    <!-- Results -->
+    <section id="research-results" class="d-none">
+      <div class="results-header d-flex align-items-baseline justify-content-between mb-3">
+        <h2 class="results-title mb-0">Top results</h2>
+        <span id="results-meta" class="small text-muted"></span>
+      </div>
+      <div id="papers-list" class="paper-list"></div>
+    </section>
+
+    <section id="learning-results" class="d-none">
+      <h2 class="results-title mb-1">Learning path</h2>
+      <p id="learning-meta" class="small text-muted mb-4"></p>
+
+      <div class="row g-4">
+        <div class="col-12 col-lg-4">
+          <div class="level-card level-basic">
+            <div class="level-header">
+              <i class="bi bi-1-circle-fill"></i> Basic
+              <span class="level-subtitle">Introductions &amp; Surveys</span>
+            </div>
+            <div class="level-body" id="list-basic"></div>
+          </div>
+        </div>
+        <div class="col-12 col-lg-4">
+          <div class="level-card level-intermediate">
+            <div class="level-header">
+              <i class="bi bi-2-circle-fill"></i> Intermediate
+              <span class="level-subtitle">Applied Studies</span>
+            </div>
+            <div class="level-body" id="list-intermediate"></div>
+          </div>
+        </div>
+        <div class="col-12 col-lg-4">
+          <div class="level-card level-advanced">
+            <div class="level-header">
+              <i class="bi bi-3-circle-fill"></i> Advanced
+              <span class="level-subtitle">SOTA &amp; Theory</span>
+            </div>
+            <div class="level-body" id="list-advanced"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="container py-4 text-center small text-muted">
+    Hybrid score = <code>0.2 &middot; BERT</code> + <code>0.3 &middot; Node2Vec</code>
+    + <code>0.5 &middot; BM25</code>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+          integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+          crossorigin="anonymous"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
