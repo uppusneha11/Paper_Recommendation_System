@@ -8,18 +8,48 @@ A hybrid paper recommender over **23.4 million OpenAlex works** and **278.6 mill
 
 ## Table of contents
 
-1. [Overview](#overview)
-2. [Prerequisites](#prerequisites)
-3. [Phase 0 — Copy OpenAlex data into your S3 bucket](#phase-0--copy-openalex-data-into-your-s3-bucket)
-4. [Pipeline order and S3 layout](#pipeline-order-and-s3-layout)
-5. [Phase-by-phase: what each file does](#phase-by-phase-what-each-file-does)
-6. [Configure bucket name and paths](#configure-bucket-name-and-paths)
-7. [Run the EC2 launchers from your laptop](#run-the-ec2-launchers-from-your-laptop)
-8. [Deploy artifacts to your machine](#deploy-artifacts-to-your-machine)
-9. [Quick start — API only](#quick-start--api-only-if-artifacts-already-exist)
-10. [Evaluation (`evaluate.py`)](#evaluation-evaluate-py)
-11. [Hybrid weights](#hybrid-weights-how-they-were-chosen)
-12. [Tech stack](#tech-stack)
+1. [How to run this project (end-to-end)](#how-to-run-this-project-end-to-end)
+2. [Overview](#overview)
+3. [Prerequisites](#prerequisites)
+4. [Phase 0 — Copy OpenAlex data into your S3 bucket](#phase-0--copy-openalex-data-into-your-s3-bucket)
+5. [Pipeline order and S3 layout](#pipeline-order-and-s3-layout)
+6. [Phase-by-phase: what each file does](#phase-by-phase-what-each-file-does)
+7. [Launcher reference (EC2 launch scripts)](#launcher-reference-ec2-launch-scripts)
+8. [Configure bucket name and paths](#configure-bucket-name-and-paths)
+9. [EC2 jobs — step-by-step runbook](#ec2-jobs--step-by-step-runbook)
+10. [Run the EC2 launchers from your laptop (quick reference)](#run-the-ec2-launchers-from-your-laptop-quick-reference)
+11. [Deploy artifacts to your machine](#deploy-artifacts-to-your-machine)
+12. [Quick start — API only](#quick-start--api-only-if-artifacts-already-exist)
+13. [Repository layout](#repository-layout)
+14. [Evaluation (`evaluate.py`)](#evaluation-evaluate-py)
+15. [Hybrid weights](#hybrid-weights-how-they-were-chosen)
+16. [Tech stack](#tech-stack)
+
+---
+
+## How to run this project (end-to-end)
+
+**If you already have the five API artifacts** (`bert_faiss.index`, `indices.npy`, `id_to_index.json`, `node2vec_vectors.npy`, `papers.db`) on disk or in S3: skip to steps 5–6.
+
+1. **Prerequisites** — AWS account, S3 bucket in **`us-east-1`**, an IAM instance profile for EC2 with **`s3:GetObject`**, **`s3:PutObject`**, **`s3:ListBucket`** on that bucket, an EC2 key pair (`.pem`), and on your laptop: **Python 3.10+**, **AWS CLI v2**, and `pip install -r requirements.txt`. Details: [Prerequisites](#prerequisites).
+
+2. **Load OpenAlex works into S3** — Mirror `s3://openalex/data/works/updated_date=…/` into `s3://<YOUR_BUCKET>/openalex-data/updated_date=…/`. If the date folder name differs from the repo default, update **`INPUT_PREFIX`** in `data_pipeline/filter_script.py`. Commands and context: [Phase 0](#phase-0--copy-openalex-data-into-your-s3-bucket).
+
+3. **Configure the bucket name** — Set **`BUCKET`** (and region if needed) in every `data_pipeline/*.py`, plus `app/artifacts.py` and `evaluate.py` as applicable. Set **`S3_BUCKET`** in `.env` for downloads. See [Configure bucket name and paths](#configure-bucket-name-and-paths).
+
+4. **Run the data pipeline on EC2** — Edit **`KEY_PATH`**, **`KEY_NAME`**, and **`IAM_ROLE`** at the top of each `data_pipeline/launch_*.py`. From `data_pipeline/`, run in order, waiting for each stage’s S3 “done” output before the next:
+   - `python launch_filter.py` → `filtered-papers/filter_stats.json`
+   - `python launch_graph.py` → `graph/graph_stats.json`
+   - `python launch_embed.py` → `embeddings/embed_stats.json` and FAISS / id map files
+   - `python launch_pecanpy.py` → `embeddings/node2vec_vectors.npy`
+   - `python launch_sqlite.py` → `embeddings/papers.db` (may run in parallel with pecanpy after embed finishes)  
+   Per-job instance types, AMIs, log paths, and monitoring: [EC2 jobs — step-by-step runbook](#ec2-jobs--step-by-step-runbook). One-line command list: [quick reference](#run-the-ec2-launchers-from-your-laptop-quick-reference). **Terminate** each EC2 instance when its job completes to avoid extra cost.
+
+5. **Download artifacts for local serving** — Copy `.env.example` to `.env` and set **`GEMINI_API_KEY`**, **`S3_BUCKET`**, **`AWS_REGION`**, **`ARTIFACTS_DIR`**. From the repo root: `python -m app.artifacts` (large download, ~40 GB). See [Deploy artifacts to your machine](#deploy-artifacts-to-your-machine).
+
+6. **Start the web app** — `python -m uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload`, then open **http://localhost:8000**. First load of models/indexes can take on the order of **30 seconds**. See [Quick start — API only](#quick-start--api-only-if-artifacts-already-exist).
+
+7. **(Optional) Run offline evaluation** — With `artifacts/` in place: `python evaluate.py` (and flags as needed). See [Evaluation](#evaluation-evaluate-py).
 
 ---
 
@@ -198,7 +228,7 @@ embeddings/                  embeddings/                        │
 
 ---
 
-## Launcher reference (`launch_*.py`)
+## Launcher reference (EC2 launch scripts)
 
 Each launcher: creates an EC2 instance → waits for SSH → installs deps → uploads the `.py` payload → starts **`nohup python3 …`** so the job survives logout.
 
@@ -241,7 +271,122 @@ Also set `S3_BUCKET` in `.env` to match for `app.artifacts` and local tooling.
 
 ---
 
-## Run the EC2 launchers from your laptop
+## EC2 jobs — step-by-step runbook
+
+Use this section when you want **artifacts in S3** (`filtered-papers/`, `graph/`, `embeddings/`). All launchers are designed to run **from your laptop**; they create an EC2 instance, install dependencies, upload the worker `.py`, and start the job with **`nohup`** so it keeps running after SSH disconnects.
+
+### Before any EC2 job (once)
+
+1. **AWS account** in **`us-east-1`** (or edit `REGION` in every script).
+2. **S3 bucket** with OpenAlex **works** copied under `openalex-data/updated_date=…/` (see [Phase 0](#phase-0--copy-openalex-data-into-your-s3-bucket)). If your date folder name differs, set **`INPUT_PREFIX`** in `filter_script.py` to match.
+3. **IAM instance profile** attached at launch (scripts use `IAM_ROLE` — e.g. `openalex-transfer-role`) with **`s3:GetObject`**, **`s3:PutObject`**, **`s3:ListBucket`** on your bucket.
+4. **EC2 key pair** (`.pem` on disk). Edit **`KEY_PATH`** and **`KEY_NAME`** at the top of **each** `data_pipeline/launch_*.py` to match your machine and EC2 console.
+5. **Security group** for the instances must allow **SSH (port 22)** from **your current public IP** (launch scripts connect from your laptop). Some launchers open this automatically; if SSH fails, add an inbound rule in the EC2 console.
+6. **Python on laptop:** `python -m pip install -r requirements.txt` (needs **boto3**, **paramiko**).
+
+### Job 1 — Filter raw OpenAlex → `filtered-papers/`
+
+| | |
+|--|--|
+| **Launcher** | `data_pipeline/launch_filter.py` |
+| **Worker** | `filter_script.py` |
+| **Default instance** | `c5.4xlarge` |
+| **AMI** | Amazon Linux 2 (`ami-098e39bafa7e7303d` in repo — verify in EC2 “Launch instance” AMIs if launches fail) |
+| **SSH user** | `ec2-user` |
+
+**Steps**
+
+1. Complete **Phase 0** so `s3://<BUCKET>/openalex-data/updated_date=…/*.gz` exists.
+2. Edit `KEY_PATH`, `KEY_NAME`, `IAM_ROLE`, `BUCKET` (and `INPUT_PREFIX` inside `filter_script.py` if needed).
+3. From laptop: `cd data_pipeline && python launch_filter.py`
+4. Note the **public IP** printed; optional: `ssh -i YOUR.pem ec2-user@IP` then `tail -f /home/ec2-user/filter_log.txt`
+5. **Done when** `s3://<BUCKET>/filtered-papers/filter_stats.json` appears (and `batch_*.jsonl.gz` files). Example: `aws s3 ls s3://YOUR_BUCKET/filtered-papers/`
+6. **Terminate** the instance when finished (EC2 console or `instance_id_*.txt` if written).
+
+### Job 2 — Build citation graph → `graph/`
+
+| | |
+|--|--|
+| **Launcher** | `launch_graph.py` |
+| **Worker** | `graph_script.py` |
+| **Default instance** | `r5.xlarge` (memory for large maps) |
+| **AMI** | Same Amazon Linux 2 as filter |
+| **SSH user** | `ec2-user` |
+
+**Steps**
+
+1. Wait until **filter** is done (`filter_stats.json` present).
+2. Edit the same header constants in `launch_graph.py`.
+3. `python launch_graph.py`
+4. Monitor: `tail -f /home/ec2-user/graph_log.txt`
+5. **Done when** `graph/graph_stats.json`, `graph/nodes.csv`, `graph/edges.csv`, and `graph/adjacency.npz` exist in S3.
+6. Terminate the instance.
+
+### Job 3 — BERT embeddings + FAISS index → `embeddings/`
+
+| | |
+|--|--|
+| **Launcher** | `launch_embed.py` |
+| **Worker** | `embed_script.py` |
+| **Default instance** | `g4dn.2xlarge` (NVIDIA GPU) |
+| **AMI** | **AWS Deep Learning AMI** (`ami-0f147be39bd3dd0c3` in repo — GPU AMIs change often; pick a current Deep Learning AMI for Amazon Linux 2 in `us-east-1` if needed) |
+| **SSH user** | `ec2-user` |
+| **Note** | Launcher activates **`/opt/pytorch`** on the instance before installing extra packages (see script comments). |
+
+**Steps**
+
+1. Wait until **graph** is done (`graph/nodes.csv` and `adjacency.npz` in S3).
+2. Edit `launch_embed.py` header (`KEY_PATH`, `KEY_NAME`, `IAM_ROLE`, `BUCKET`, `AMI_ID` if you refresh the AMI).
+3. `python launch_embed.py`
+4. Monitor: `tail -f /home/ec2-user/embed_log.txt`
+5. **Done when** `embeddings/embed_stats.json`, `embeddings/bert_faiss.index`, `embeddings/indices.npy`, and `embeddings/id_to_index.json` are in S3 (this phase can take a long time).
+6. Terminate the instance.
+
+### Job 4 — Node2Vec → `embeddings/node2vec_vectors.npy`
+
+| | |
+|--|--|
+| **Launcher** | `launch_pecanpy.py` |
+| **Worker** | `pecanpy_only.py` |
+| **Default instance** | `r5.2xlarge` (64 GB RAM) |
+| **AMI** | Deep Learning AMI (same pattern as embed — uses `/opt/pytorch` activate for a consistent Python stack) |
+| **SSH user** | `ec2-user` |
+
+**Steps**
+
+1. Wait until **embed** is done (needs `graph/adjacency.npz` and `embeddings/id_to_index.json`).
+2. Edit `launch_pecanpy.py` header.
+3. `python launch_pecanpy.py`
+4. Monitor: `tail -f /home/ec2-user/pecanpy_log.txt`
+5. **Done when** a large **`embeddings/node2vec_vectors.npy`** appears in S3 (multipart upload may take time after the job finishes).
+6. Terminate the instance.
+
+### Job 5 — SQLite metadata DB → `embeddings/papers.db`
+
+| | |
+|--|--|
+| **Launcher** | `launch_sqlite.py` |
+| **Worker** | `sqlite_only.py` |
+| **Default instance** | `c5.xlarge` |
+| **AMI** | Amazon Linux 2 (same family as filter/graph) |
+| **SSH user** | `ec2-user` |
+
+**Steps**
+
+1. Wait until **embed** is done (script keys off `id_to_index.json` + filtered batches). **Can run in parallel with Job 4** on a **second** instance if you launch both separately.
+2. Edit `launch_sqlite.py` header.
+3. `python launch_sqlite.py`
+4. Monitor: `tail -f /home/ec2-user/sqlite_log.txt`
+5. **Done when** `embeddings/papers.db` is in S3.
+6. Terminate the instance.
+
+### After all jobs
+
+Download artifacts locally (see [Deploy artifacts to your machine](#deploy-artifacts-to-your-machine)): `python -m app.artifacts` expects the five files under `s3://<BUCKET>/embeddings/`.
+
+---
+
+## Run the EC2 launchers from your laptop (quick reference)
 
 1. Install deps: `python -m pip install -r requirements.txt`
 2. Configure AWS CLI: `aws configure`
@@ -265,7 +410,7 @@ python launch_pecanpy.py   # AFTER embed — downloads id_to_index.json from S3 
 python launch_sqlite.py    # AFTER embed — can run in parallel with pecanpy if you SSH two instances
 ```
 
-**Monitor progress:** SSH to the printed public IP and `tail -f` the log path from the table above, or watch S3 for the done files.
+**Monitor progress:** SSH to the printed public IP and `tail -f` the log path from the **Launcher reference** table (earlier in this README), or watch S3 for the done files.
 
 **Terminate instances** when jobs finish to avoid charges (launch scripts may save `instance_id_*.txt` — check each file).
 
